@@ -1,3 +1,4 @@
+/* Token Radar dashboard — a dark page, gold for value, teal for expected value. */
 :root {
   --bg: #0b1220;
   --bg-soft: #101a2e;
@@ -41,12 +42,14 @@ h3 { font-size: 16px; margin: 22px 0 8px; }
 .flat { color: var(--faint); }
 .gold { color: var(--gold); }
 
+/* Hero and the stat strip under it. */
 .hero { margin-bottom: 20px; }
 .stats { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
 .stat { background: var(--panel); border: 1px solid var(--line-soft); border-radius: var(--radius); padding: 8px 12px; min-width: 128px; }
 .stat b { display: block; font-size: 17px; line-height: 1.2; }
 .stat span { color: var(--muted); font-size: 12px; }
 
+/* Filters above the board. */
 .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin-bottom: 16px; }
 .field label { display: block; color: var(--muted); font-size: 12px; margin-bottom: 4px; }
 .field input, .field select {
@@ -57,6 +60,7 @@ h3 { font-size: 16px; margin: 22px 0 8px; }
 .field select { max-width: 200px; }
 .count { color: var(--muted); font-size: 13px; padding-bottom: 9px; margin-left: auto; }
 
+/* Panels and the board table. */
 .panel { background: var(--panel); border: 1px solid var(--line-soft); border-radius: var(--radius); padding: 16px; margin-bottom: 16px; }
 .panel h2 { margin-bottom: 4px; }
 table.board { width: 100%; border-collapse: collapse; font-size: 14px; }
@@ -74,12 +78,14 @@ td.ev { font-weight: 600; color: var(--teal); }
 .tag { display: inline-block; background: var(--panel-2); border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .tag.watch { border-color: var(--gold); color: var(--gold); }
 
+/* The top-10 chart. */
 .chart { display: block; width: 100%; height: auto; margin-top: 6px; }
 .chart .bar { fill: var(--teal); }
 .chart .bar-top { fill: var(--gold); }
 .chart text { fill: var(--muted); font-size: 11px; }
 .chart .val { fill: var(--text); font-weight: 600; }
 
+/* The detail view: the math boxes, the farm steps, the money table, the dive. */
 .detail { background: var(--panel); border: 1px solid var(--line-soft); border-radius: var(--radius); padding: 18px; margin-bottom: 16px; }
 .detail .meta { color: var(--muted); font-size: 13px; margin: 4px 0 0; }
 .math { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
@@ -109,6 +115,7 @@ ol.farm li.risk b { color: var(--red); }
 .whatif span { color: var(--muted); font-size: 12px; }
 .whatif .note { color: var(--faint); font-size: 12px; }
 
+/* The model-check panel, the judge box and the method footer. */
 .check { background: var(--panel); border: 1px solid var(--line-soft); border-radius: var(--radius); padding: 18px; margin-bottom: 16px; }
 .check table { border-collapse: collapse; font-size: 14px; margin-top: 8px; }
 .check th, .check td { padding: 6px 14px 6px 0; text-align: left; border-bottom: 1px solid var(--line-soft); }
