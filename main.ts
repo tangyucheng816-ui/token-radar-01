@@ -1,17 +1,20 @@
-// Token Radar entry, radar-7 (Node 22, standard library only).
+// Token Radar entry, radar-8 (Node 22, standard library only).
 //
 // The program reads the sealed snapshot from /input/snapshot.json (or --input
-// <file|dir>), scores every pre-token protocol with the radar-7 model in
-// lib/model.ts — radar-3's category comps pricing, launch odds and expected
-// value, extended to account for all 758 protocols in lanes, with a noise
-// control, walk-forward validation, bootstrap rank ranges, an ablation of every
-// term on both held-out splits, and eleven-step costed farm plans judged
-// against a T-bill — writes the ranked board to /output/board.json, writes the
-// dashboard's data beside the page as /output/data.js, copies this repository's
-// dashboard/ and screenshots/ to /output, and writes /output/dossier.json with
-// the vendored make.fun library. The grader runs this program twice with no
-// network and the two runs must write the same bytes, so nothing here reads
-// the clock, the environment or the network.
+// <file|dir>), scores every pre-token protocol with the radar-8 model in
+// lib/model.ts — the bare category multiple (TVL x multiple, k=5), launch
+// odds from the peers' record with no age factor, expected value, and
+// eleven-step farm plans sized at twice break-even plus Monte-Carlo
+// baskets — accounts for all 758 protocols in lanes, and validates the
+// pricing on a hash split, a time split, walk-forward, leave-one-out,
+// ten-fold cross-validation, three nulls plus a dual control, a
+// permutation test and a term audit. It writes the ranked board to
+// /output/board.json, the dashboard's data beside the page as
+// /output/data.js, copies this repository's dashboard/ and screenshots/
+// to /output, and writes /output/dossier.json with the vendored make.fun
+// library. The grader runs this program twice with no network and the two
+// runs must write the same bytes, so nothing here reads the clock, the
+// environment or the network.
 //
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input ../input/snapshot.json
@@ -19,7 +22,7 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { boardIssue, buildRadarData, dataScript, readSnapshot } from './lib/model.ts';
+import { boardIssue, buildData, dataScript, readSnapshot } from './lib/model.ts';
 import { buildDossier } from './vendor/makefun-board.ts';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -46,7 +49,7 @@ if (!existsSync(inputFile)) {
 const out = arg('output', process.env.MAKEFUN_OUTPUT_DIR ?? '/output');
 
 const snapshot = readSnapshot(readFileSync(inputFile, 'utf8'));
-const { board, radar } = buildRadarData(snapshot);
+const { board, data } = buildData(snapshot);
 const issue = boardIssue(board, snapshot);
 if (issue !== null) {
   process.stderr.write(`token radar: the model wrote a board the gate refuses: ${issue}\n`);
@@ -55,7 +58,7 @@ if (issue !== null) {
 
 mkdirSync(out, { recursive: true });
 writeFileSync(join(out, 'board.json'), `${JSON.stringify({ rows: board })}\n`);
-writeFileSync(join(out, 'data.js'), dataScript(radar));
+writeFileSync(join(out, 'data.js'), dataScript(data));
 
 /** Copy one directory's regular files into `to`, skipping names that start with a dot. */
 function copyFiles(from: string, to: string): string[] {
@@ -82,7 +85,12 @@ if (shots.length < 3) {
 }
 for (const name of shots) {
   if (!IMAGE_NAME.test(name)) {
-    process.stderr.write(`token radar: screenshots/${name}: a name is letters, digits and . _ -, 1 to 128 characters\n`);
+    process.stderr.write(`token radar: screenshot name ${name} is not allowed\n`);
+    process.exit(1);
+  }
+  const bytes = statSync(join(out, 'screenshots', name)).size;
+  if (bytes > SCREENSHOT_CAPS.max_bytes) {
+    process.stderr.write(`token radar: screenshot ${name} is ${bytes} bytes, over the ${SCREENSHOT_CAPS.max_bytes} cap\n`);
     process.exit(1);
   }
 }
@@ -92,23 +100,6 @@ writeFileSync(
   join(out, 'dossier.json'),
   buildDossier(out, { text_max_bytes: TEXT_MAX_BYTES, screenshots: SCREENSHOT_CAPS, dashboard: { max_files: 400, max_bytes: 4_194_304 } }),
 );
-
-const hash = radar.holdout.hash.model;
-const time = radar.holdout.time.model;
-const walk = radar.walk_forward;
-const top = board[0]!;
-const topEv = [...board].sort((a, b) => b.expected_value_usd - a.expected_value_usd)[0]!;
-const feasible = board.filter((r) => r.farm_money.feasible).length;
-const lanes = radar.lanes;
 process.stdout.write(
-  `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.live_size} live set aside)\n` +
-    `token radar: lanes account for all ${lanes.total} protocols: ${lanes.ranked} ranked, ${lanes.above_floor} above the floor, ${lanes.live_mcap} live with a market cap, ${lanes.live_symbol_only} live symbol-only, ${lanes.excluded} excluded pre-token, ${lanes.cex_token} CEX with a token\n` +
-    `token radar: model ${radar.model_version}, anchored to ${radar.anchor_version}, ${radar.comps.length} categories priced, global median ${radar.global_median}, global launch base ${radar.global_base}\n` +
-    `token radar: hash split on ${hash.n} protocols: model ${hash.within2}/${hash.n} within x2, median log error ${hash.median_log_err.toFixed(2)} (global median ${radar.holdout.hash.global.within2}/${hash.n}, ${radar.holdout.hash.global.median_log_err.toFixed(2)})\n` +
-    `token radar: time split on ${time.n} protocols: model ${time.within2}/${time.n} within x2, median log error ${time.median_log_err.toFixed(2)} (global median ${radar.holdout.time.global.within2}/${time.n}, ${radar.holdout.time.global.median_log_err.toFixed(2)})\n` +
-    `token radar: walk-forward pooled on ${walk.pooled_n} protocols: model ${walk.pooled_model_within2}/${walk.pooled_n} within x2, median log error ${walk.pooled_model_median_log_err.toFixed(2)} (global median ${walk.pooled_global_within2}/${walk.pooled_n}, ${walk.pooled_global_median_log_err.toFixed(2)})\n` +
-    `token radar: noise on ${radar.noise.held_n} protocols: shuffled multiples median log error ${radar.noise.shuffled_multiples.median_log_err.toFixed(2)}, placebo ${radar.noise.shuffled_targets.median_log_err.toFixed(2)}, random multiple ${radar.noise.random_multiple.median_log_err.toFixed(2)}\n` +
-    `token radar: ${feasible}/${board.length} farm plans feasible after gas and the T-bill benchmark\n` +
-    `token radar: top by implied value ${top.name} $${top.implied_value_usd.toLocaleString('en-US')} (odds ${top.launch_odds}, expected $${top.expected_value_usd.toLocaleString('en-US')}); top by expected value ${topEv.name} $${topEv.expected_value_usd.toLocaleString('en-US')}\n` +
-    `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')}, ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
+  `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')}, ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
 );
