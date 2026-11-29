@@ -33,6 +33,7 @@ h2 { font-size: 19px; margin: 0 0 6px; }
 h3 { font-size: 16px; margin: 22px 0 8px; }
 .lede { color: var(--muted); font-size: 16px; margin: 0 0 20px; max-width: 760px; }
 .sub { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+.warn { color: var(--red); font-weight: 600; }
 .empty { color: var(--muted); padding: 24px 0; }
 .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .up { color: var(--green); }
@@ -86,9 +87,27 @@ td.ev { font-weight: 600; color: var(--teal); }
 .math b { display: block; font-size: 17px; }
 .math span { color: var(--muted); font-size: 12px; }
 .badge { display: inline-block; background: var(--teal-soft); color: var(--teal); border: 1px solid var(--teal); border-radius: 999px; padding: 2px 10px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.badge.dive { background: var(--gold-soft); color: var(--gold); border-color: var(--gold); }
 ol.farm { margin: 8px 0 0; padding-left: 22px; }
 ol.farm li { margin-bottom: 8px; }
 ol.farm li b { color: var(--gold); }
+ol.farm li.risk b { color: var(--red); }
+
+.cost { border-collapse: collapse; font-size: 14px; margin-top: 8px; width: 100%; max-width: 640px; }
+.cost th, .cost td { padding: 6px 14px 6px 0; text-align: left; border-bottom: 1px solid var(--line-soft); }
+.cost th { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
+.cost td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.cost tr.total td { font-weight: 700; color: var(--gold); border-bottom: none; }
+.cost tr.net td { font-weight: 700; color: var(--teal); border-bottom: none; }
+
+.risks { margin: 8px 0 0; padding-left: 20px; }
+.risks li { margin-bottom: 6px; color: var(--text); }
+.risks li b { color: var(--red); }
+.whatif { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+.whatif > div { background: var(--panel-2); border: 1px solid var(--line-soft); border-radius: 10px; padding: 10px 12px; min-width: 170px; flex: 1 1 170px; }
+.whatif b { display: block; font-size: 17px; }
+.whatif span { color: var(--muted); font-size: 12px; }
+.whatif .note { color: var(--faint); font-size: 12px; }
 
 .check { background: var(--panel); border: 1px solid var(--line-soft); border-radius: var(--radius); padding: 18px; margin-bottom: 16px; }
 .check table { border-collapse: collapse; font-size: 14px; margin-top: 8px; }
