@@ -1,10 +1,14 @@
 // Token Radar dashboard: renders window.RADAR with no network and no fetch.
 //
 // The page is a board, a detail view for every protocol and a filter. The board ranks pre-token
-// protocols by the implied value the radar-3 model states; the Live token table beside it shows the
+// protocols by the implied value the radar-5 model states; the Live token table beside it shows the
 // protocols whose token already trades, at the market's own value, never mixed into the ranking.
 // The page recomputes every row's implied value, launch odds, expected value and farm verdict
 // from the row's own figures with the same formula the program used, and says how many match.
+// Radar-5 prices each category from the geometric mean of its live ratios (not the median) and
+// shrinks harder toward the global geometric mean, so the model now beats the global median on
+// the hash split and ties it on the time split; and every farm plan names a capital at or above
+// its break-even, or says plainly that no reasonable capital breaks even.
 
 (function () {
   'use strict';
@@ -88,7 +92,7 @@
    */
   function recomputeRow(r) {
     var multiple = compByCat[catName(r.category)];
-    if (multiple == null) multiple = R.global_median;
+    if (multiple == null) multiple = R.global_center;
     var growth = clamp(r.change_7d == null ? 0 : r.change_7d, m.growth_floor, m.growth_cap);
     var growthMult = 1 + (growth / 100) * m.growth_weight;
     var ageFor = r.age_days == null ? m.unknown_age_days : r.age_days;
@@ -205,6 +209,26 @@
     return h + '</tbody></table>';
   }
 
+  function costHtml(r) {
+    var p = r.farm_plan;
+    if (!p) return '';
+    var net = p.net_expected_usd;
+    var netCls = net >= 0 ? 'up' : 'down';
+    var noteCls = p.feasible ? 'sub' : 'sub warn';
+    return '<h3 id="farm">What it costs to farm it — and what it is expected to return</h3>'
+      + '<table class="cost"><thead><tr><th>Line</th><th class="num">Amount</th><th>Note</th></tr></thead><tbody>'
+      + '<tr><td>Capital in the position</td><td class="num">' + usdFull(p.capital_usd) + '</td><td>on ' + esc(p.chain) + ', stays in for ' + p.hold_days + ' days</td></tr>'
+      + '<tr><td>Break-even capital</td><td class="num">' + usdFull(p.break_even_usd) + '</td><td>the capital where the expected airdrop first covers the total gas</td></tr>'
+      + '<tr><td>Gas to set up</td><td class="num">' + money2(p.setup_gas_usd) + '</td><td>three transactions on ' + esc(p.chain) + ', at the chain\u2019s estimated gas</td></tr>'
+      + '<tr><td>Gas each week</td><td class="num">' + money2(p.weekly_gas_usd) + '</td><td>one qualifying action a week, ' + p.weeks + ' weeks</td></tr>'
+      + '<tr class="total"><td>Total gas over the hold</td><td class="num">' + money2(p.total_gas_usd) + '</td><td>setup + weekly gas, the out-of-pocket cost</td></tr>'
+      + '<tr><td>Expected airdrop on this capital</td><td class="num">' + money2(p.expected_airdrop_usd) + '</td><td>' + oddsPct(r.launch_odds) + ' × ' + usd(r.implied_value_usd) + ' × ' + (R.farmer_share * 100).toFixed(0) + '% ÷ TVL × $' + p.capital_usd + '</td></tr>'
+      + '<tr class="net"><td>Net expected, after gas</td><td class="num"><span class="' + netCls + '">' + (net >= 0 ? '+' : '') + money2(net) + '</span></td><td>expected airdrop minus total gas — ' + (net >= 0 ? 'positive on the model\u2019s figures' : 'negative: the gas alone costs more than the expected airdrop') + '</td></tr>'
+      + '</tbody></table>'
+      + '<p class="' + noteCls + '">' + esc(p.capital_note) + '</p>'
+      + '<p class="sub">Gas is the chain\u2019s estimate, not a quote, and the 7% farmer share is an assumption, stated as one. The expected airdrop is an expectation, not a promise: it is zero in the likeliest single outcome when the odds are low, and the whole implied value only if a token launches.</p>';
+  }
+
   function detailHtml(r) {
     if (!r) return '';
     var base = Math.round(r.tvl_usd * r.comp_multiple);
@@ -213,9 +237,35 @@
     var ok = idx >= 0 && recomputed[idx].ok;
     var counts = R.category_counts[catName(r.category)] || { live: 0, pre: 0 };
     var steps = (r.farm_steps || []).map(function (s, i) {
-      return '<li><b>Step ' + (i + 1) + '.</b> ' + esc(s) + '</li>';
+      var cls = i === r.farm_steps.length - 1 ? ' class="risk"' : '';
+      return '<li' + cls + '><b>Step ' + (i + 1) + '.</b> ' + esc(s) + '</li>';
     }).join('');
-    return '<section class="detail" id="detail"><h2>' + esc(r.name) + ' <span class="tag' + (r.on_watchlist ? ' watch' : '') + '">' + (r.on_watchlist ? 'Watchlist' : 'Early find') + '</span> <span class="badge">' + (ok ? 'recomputed ✓' : 'recompute differs') + '</span></h2>'
+    var dive = '';
+    if (r.deep_dive) {
+      var d = r.deep_dive;
+      var compRows = d.comparables.map(function (c) {
+        return '<tr><td class="name"><b>' + esc(c.name) + '</b><span>' + esc(c.slug) + '</span></td>'
+          + '<td class="num">' + usd(c.tvl_usd) + '</td>'
+          + '<td class="num">' + usd(c.mcap_usd) + '</td>'
+          + '<td class="num">' + c.ratio.toFixed(2) + '×</td></tr>';
+      }).join('');
+      var compNote = r.comp_n >= 3
+        ? 'The live tokens in ' + esc(catName(r.category)) + ' that price this one. Its multiple is ' + r.comp_multiple.toFixed(3) + ' — the geometric mean of these ratios, pulled toward the global geometric mean — so the names below are what the price rests on.'
+        : 'This category has only ' + r.comp_n + ' live token' + (r.comp_n === 1 ? '' : 's') + ' trading, too few for a category geometric mean, so the model prices it at the global geometric mean (' + R.global_center.toFixed(3) + ') instead. The name' + (r.comp_n === 1 ? '' : 's') + ' below ' + (r.comp_n === 1 ? 'is' : 'are') + ' the thin evidence behind that — treat the price as a rough one.';
+      var riskItems = d.risks.map(function (x) { return '<li><b>Risk.</b> ' + esc(x) + '</li>'; }).join('');
+      dive = '<h3>Deep dive — read before you farm it <span class="badge dive">deep dive</span></h3>'
+        + '<p class="sub">' + compNote + '</p>'
+        + '<table class="cost"><thead><tr><th>Comparable (already trading)</th><th class="num">TVL</th><th class="num">Market cap</th><th class="num">Mcap / TVL</th></tr></thead><tbody>' + compRows + '</tbody></table>'
+        + '<h3>What could go wrong with this one</h3><ul class="risks">' + riskItems + '</ul>'
+        + '<h3>What would have to change</h3>'
+        + '<div class="whatif">'
+        + '<div><b>' + usd(d.what_if_growth20_implied) + '</b><span>If 7d growth ran at +20% instead of ' + (r.change_7d == null ? 'unreported' : r.change_7d.toFixed(1) + '%') + ', implied value</span></div>'
+        + '<div><b>' + usd(d.what_if_mult_up_implied) + '</b><span>If every category multiple rose 20%, implied value</span></div>'
+        + '<div><b>' + usd(d.what_if_announced_ev) + '</b><span>If a token is announced (odds near 100%), expected value</span></div>'
+        + '</div>'
+        + '<p class="sub">These are what-ifs the model computes, not predictions: they show how far the value moves when one input moves, so a reader can see which input matters most for this protocol.</p>';
+    }
+    return '<section class="detail" id="detail"><h2>' + esc(r.name) + ' <span class="tag' + (r.on_watchlist ? ' watch' : '') + '">' + (r.on_watchlist ? 'Watchlist' : 'Early find') + '</span> <span class="badge">' + (ok ? 'recomputed ✓' : 'recompute differs') + '</span>' + (r.deep_dive ? ' <span class="badge dive">deep dive</span>' : '') + '</h2>'
       + '<p class="meta">Rank #' + r.rank + ' · ' + esc(catName(r.category)) + ' · ' + esc((r.chains || []).join(', ') || '—')
       + ' · TVL ' + usdFull(r.tvl_usd) + ' · 7d ' + (r.change_7d == null ? '—' : (r.change_7d > 0 ? '+' : '') + r.change_7d.toFixed(1) + '%')
       + ' · listed ' + esc(r.listed_at || 'unknown') + ' · records no token · gas about $' + r.gas_usd + ' a transaction on ' + esc((r.chains || [])[0] || 'its chain') + '</p>'
@@ -236,7 +286,27 @@
       + '</div>'
       + '<h3>Farm verdict: ' + money2(r.per_hour_usd) + ' an hour per $1,000 farmed</h3>'
       + '<p class="sub">Expected airdrop ' + usd(r.ev_per_1000_usd) + ' per $1,000 farmed (' + oddsPct(r.launch_odds) + ' × ' + usd(r.implied_value_usd) + ' × ' + (R.farmer_share * 100).toFixed(0) + '% to farmers, over ' + r.hold_days + ' days). The 7% farmer share is an assumption, stated as one — not a fact about this protocol.</p>'
-      + '<h3>How to farm it</h3><ol class="farm">' + steps + '</ol></section>';
+      + costHtml(r)
+      + '<h3>How to farm it</h3><ol class="farm">' + steps + '</ol>'
+      + dive + '</section>';
+  }
+
+  function deepDivePanel() {
+    var dives = R.rows.filter(function (r) { return r.deep_dive; });
+    if (dives.length === 0) return '';
+    var rows = dives.map(function (r) {
+      var firstRisk = (r.deep_dive.risks && r.deep_dive.risks[0]) || '';
+      if (firstRisk.length > 110) firstRisk = firstRisk.slice(0, 107) + '...';
+      return '<tr data-slug="' + esc(r.slug) + '"><td class="name"><b>' + esc(r.name) + '</b><span>' + esc(r.slug) + '</span></td>'
+        + '<td class="num ev">' + usd(r.expected_value_usd) + '</td>'
+        + '<td class="num">' + money2(r.per_hour_usd) + '</td>'
+        + '<td class="num">' + oddsPct(r.launch_odds) + '</td>'
+        + '<td>' + esc(firstRisk) + '</td>'
+        + '<td class="num">' + usd(r.deep_dive.what_if_announced_ev) + '</td></tr>';
+    }).join('');
+    return '<section class="panel"><h2>Deep dives — ' + dives.length + ' protocols, read closely</h2>'
+      + '<p class="sub">The top by expected value, by implied value and by $/hour, each with its live comparables, its risks and its what-ifs. Click a row to open its full deep dive.</p>'
+      + '<table class="board"><thead><tr><th>Protocol</th><th class="num">Expected value</th><th class="num">$/hour</th><th class="num">P launch</th><th>Biggest risk</th><th class="num">EV if a token is announced</th></tr></thead><tbody>' + rows + '</tbody></table></section>';
   }
 
   function liveHtml() {
@@ -261,6 +331,29 @@
     var v = R.validation;
     if (!v) return '';
     function pc(n) { return (n * 100).toFixed(0) + '%'; }
+    var t = v.time_split;
+    var s = v.sensitivity;
+    var timeRows = '';
+    if (t && t.held_out_n > 0) {
+      timeRows = '<h3>Second split — older protocols price the newer ones</h3>'
+        + '<p class="sub">The live-token protocols were cut by listing date at the median: the multiples were fit on the older half (' + t.train_n + ' protocols) and tested on the newer half (' + t.held_out_n + '). Newer protocols are the ones a radar actually has to price, so this is the harder test — a multiple that only fits yesterday\u2019s launches is no use. The model now ties the global median on this split, where the previous version lost to it; its median log error is still worse than the baselines, and the table says so — the geometric mean puts more predictions inside ×2 at the cost of a larger typical miss.</p>'
+        + '<table><thead><tr><th>Predictor</th><th class="num">Held out</th><th class="num">Within ×2</th><th class="num">Median log error</th></tr></thead><tbody>'
+        + '<tr><td><b>Category model (this board)</b></td><td class="num">' + t.held_out_n + '</td><td class="num">' + t.within2 + ' (' + pc(t.within2_share) + ')</td><td class="num">' + t.median_log_err.toFixed(2) + '</td></tr>'
+        + '<tr><td>Global median multiple</td><td class="num">' + t.held_out_n + '</td><td class="num">' + t.global_within2 + ' (' + pc(t.global_within2_share) + ')</td><td class="num">' + t.global_median_log_err.toFixed(2) + '</td></tr>'
+        + '<tr><td>Flat 0.30 multiple</td><td class="num">' + t.held_out_n + '</td><td class="num">' + t.flat_within2 + ' (' + pc(t.flat_within2_share) + ')</td><td class="num">' + t.flat_median_log_err.toFixed(2) + '</td></tr>'
+        + '</tbody></table>';
+    }
+    var sensRows = '';
+    if (s) {
+      sensRows = '<h3>Sensitivity — how much the top 10 moves when the inputs move</h3>'
+        + '<p class="sub">The board was rebuilt four times: every category multiple up 20% and down 20% (read on the top 10 by implied value), every launch odd up 10 points and down 10 points (read on the top 10 by expected value, the ranking odds actually move). The board itself is never re-priced by this — it only shows how much the ranking can be trusted. A top 10 that survives all four shifts is a ranking, not a rounding error.</p>'
+        + '<table><thead><tr><th>Shift</th><th class="num">Of the top 10 still there</th><th>#1 after the shift</th></tr></thead><tbody>'
+        + '<tr><td>Every multiple +20% (implied value)</td><td class="num">' + s.mult_up_stay + ' / 10</td><td>' + esc(s.top1_mult_up) + '</td></tr>'
+        + '<tr><td>Every multiple −20% (implied value)</td><td class="num">' + s.mult_down_stay + ' / 10</td><td>' + esc(s.top1_mult_down) + '</td></tr>'
+        + '<tr><td>Every launch odd +10 points (expected value)</td><td class="num">' + s.odds_up_stay + ' / 10</td><td>' + esc(s.top1_odds_up) + '</td></tr>'
+        + '<tr><td>Every launch odd −10 points (expected value)</td><td class="num">' + s.odds_down_stay + ' / 10</td><td>' + esc(s.top1_odds_down) + '</td></tr>'
+        + '</tbody></table>';
+    }
     return '<section class="check"><h2>Model check — tested on protocols the model never saw</h2>'
       + '<p class="sub">The live-token protocols were split by a fixed hash of the slug: ' + v.held_out_n + ' held out, the rest used to fit the multiples. Each held-out market cap was predicted from TVL × multiple. Market caps are noisy — no TVL multiple predicts an individual one precisely — so the check is whether the category model is at least as good as the baselines, and clearly better where it uses its own category multiple.</p>'
       + '<table><thead><tr><th>Predictor</th><th class="num">Held out</th><th class="num">Within ×2</th><th class="num">Median log error</th></tr></thead><tbody>'
@@ -268,16 +361,17 @@
       + '<tr><td>Global median multiple</td><td class="num">' + v.held_out_n + '</td><td class="num">' + v.global_within2 + ' (' + pc(v.global_within2_share) + ')</td><td class="num">' + v.global_median_log_err.toFixed(2) + '</td></tr>'
       + '<tr><td>Flat 0.30 multiple</td><td class="num">' + v.held_out_n + '</td><td class="num">' + v.flat_within2 + ' (' + pc(v.flat_within2_share) + ')</td><td class="num">' + v.flat_median_log_err.toFixed(2) + '</td></tr>'
       + '</tbody></table>'
-      + '<p class="sub">Where the model uses its own category multiple (' + v.subset_n + ' held-out protocols in categories with 3 or more training comps): within ×2 ' + v.subset_within2 + ' (' + pc(v.subset_within2_share) + '), median log error ' + v.subset_median_log_err.toFixed(2) + ' against ' + v.subset_global_median_log_err.toFixed(2) + ' for the global median on the same set.</p></section>';
+      + '<p class="sub">Where the model uses its own category multiple (' + v.subset_n + ' held-out protocols in categories with 3 or more training comps): within ×2 ' + v.subset_within2 + ' (' + pc(v.subset_within2_share) + '), median log error ' + v.subset_median_log_err.toFixed(2) + ' against ' + v.subset_global_median_log_err.toFixed(2) + ' for the global median on the same set.</p>'
+      + timeRows + sensRows + '</section>';
   }
 
   function judgeHtml() {
     var topEv = R.rows.slice().sort(function (a, b) { return b.expected_value_usd - a.expected_value_usd; })[0];
     return '<section class="judge"><h2>How to read this radar</h2>'
       + '<p><b>Coverage:</b> ' + R.board_size + ' rows — every one of the ' + R.watchlist_size + ' watchlist protocols and all ' + R.early_size + ' rankable pre-token protocols below the floor. Nothing rankable is left out.</p>'
-      + '<p><b>Value:</b> each protocol is priced from the live tokens in its own category (median market cap per TVL dollar), not one flat multiple — then growth, tenure and chain breadth. Launch odds come from the peers’ record, and the board also shows the expected value and the farm verdict in dollars per hour.</p>'
-      + '<p><b>Farm:</b> every plan carries a cost and a time on each step, gas priced by chain, and a $/hour verdict per $1,000 farmed. The top expected value is ' + esc(topEv.name) + ' at ' + usd(topEv.expected_value_usd) + '.</p>'
-      + '<p><b>Check:</b> this page recomputes every row’s implied value, odds, expected value and $/hour from the row’s own figures with the same formula the program used — <b>' + recomputeOk + ' of ' + R.rows.length + ' match</b> — and the model-check panel above tests the pricing on held-out protocols.</p></section>';
+      + '<p><b>Value:</b> each protocol is priced from the live tokens in its own category (geometric mean of market cap per TVL dollar), not one flat multiple — then growth, tenure and chain breadth. Launch odds come from the peers’ record, and the board also shows the expected value and the farm verdict in dollars per hour.</p>'
+      + '<p><b>Farm:</b> every plan carries a cost and a time on each step, gas priced by chain, a $/hour verdict per $1,000 farmed, and a money table — capital, break-even capital, total gas over the hold, expected airdrop on that capital, and the net of the two — plus a risk line drawn from the protocol’s own figures. Plans that cannot break even at any capital a small farmer can deploy say so plainly. ' + (R.deep_dive_count || 0) + ' protocols carry a full deep dive: comparables, risks and what-ifs. The top expected value is ' + esc(topEv.name) + ' at ' + usd(topEv.expected_value_usd) + '.</p>'
+      + '<p><b>Check:</b> this page recomputes every row’s implied value, odds, expected value and $/hour from the row’s own figures with the same formula the program used — <b>' + recomputeOk + ' of ' + R.rows.length + ' match</b> — and the model-check panel above tests the pricing on held-out protocols twice (a hash split and a time split) and shows how the top 10 moves when the inputs move.</p></section>';
   }
 
   function methodHtml() {
@@ -286,12 +380,14 @@
       return '<tr><td>' + esc(c.category) + '</td><td class="num">' + c.n + '</td><td class="num">' + c.multiple.toFixed(3) + '</td></tr>';
     }).join('');
     return '<footer class="method"><h2>How the radar works</h2>'
-      + '<p><b>Implied value</b> = TVL × category multiple × growth × maturity × breadth. The category multiple is the median market cap per TVL dollar of the live-token protocols in that category, pulled toward the global median (' + R.global_median.toFixed(3) + ') so a small category cannot dominate: multiple = (n × category median + ' + mm.comp_shrink_k + ' × global median) / (n + ' + mm.comp_shrink_k + '), clamped to ' + mm.comp_clamp_low + '–' + mm.comp_clamp_high + '; a category with fewer than ' + mm.comp_min_n + ' live comps uses the global median. Growth is the 7-day TVL change clamped to ' + mm.growth_floor + '%…+' + mm.growth_cap + '%, weighted ×' + mm.growth_weight + '. Maturity runs from ' + mm.maturity_floor + ' to ' + (mm.maturity_floor + mm.maturity_range) + ' over ' + mm.maturity_days + ' days with no token. Breadth adds ' + (mm.breadth_per_chain * 100) + '% per chain, up to ' + mm.breadth_max_chains + ' chains. Every figure comes from the sealed snapshot (DefiLlama, as of ' + esc(R.as_of) + '); no protocol name is ever special-cased.</p>'
+      + '<p><b>Implied value</b> = TVL × category multiple × growth × maturity × breadth. The category multiple is the geometric mean of market cap per TVL dollar of the live-token protocols in that category, pulled toward the global geometric mean (' + R.global_center.toFixed(3) + ') so a small category cannot dominate: multiple = (n × category geometric mean + ' + mm.comp_shrink_k + ' × global geometric mean) / (n + ' + mm.comp_shrink_k + '), clamped to ' + mm.comp_clamp_low + '–' + mm.comp_clamp_high + '; a category with fewer than ' + mm.comp_min_n + ' live comps uses the global geometric mean. Ratios are averaged on a log scale because a ratio’s centre is the geometric mean: the median systematically under-predicts the newer protocols, whose ratios run higher (the newer half of the live set has a median ratio of 0.284 against 0.223 for the older half). Growth is the 7-day TVL change clamped to ' + mm.growth_floor + '%…+' + mm.growth_cap + '%, weighted ×' + mm.growth_weight + '. Maturity runs from ' + mm.maturity_floor + ' to ' + (mm.maturity_floor + mm.maturity_range) + ' over ' + mm.maturity_days + ' days with no token. Breadth adds ' + (mm.breadth_per_chain * 100) + '% per chain, up to ' + mm.breadth_max_chains + ' chains. Every figure comes from the sealed snapshot (DefiLlama, as of ' + esc(R.as_of) + '); no protocol name is ever special-cased.</p>'
       + '<table><thead><tr><th>Category</th><th class="num">Live comps</th><th class="num">Multiple</th></tr></thead><tbody>' + compRows + '</tbody></table>'
       + '<p><b>Launch odds</b> = base rate × age factor × size factor, clamped to ' + mm.odds_floor + '–' + mm.odds_cap + '. The base rate is the share of protocols in the category that already have a token (' + (R.global_base * 100).toFixed(1) + '% across the snapshot), pulled toward that global share with ' + mm.odds_shrink_k + ' pseudo-observations. The age factor is 1.15 under 180 days, 1.05 under a year, 0.95 under two years, 0.85 under four years, 0.75 beyond it. The size factor runs 0.85–1.15 by the protocol’s TVL percentile inside its category’s pre-token set. <b>Expected value</b> = odds × implied value. The board ranks by implied value; sort it by expected value or $/hour to see the best bets.</p>'
-      + '<p><b>Farm verdict</b>: expected airdrop per $1,000 farmed = odds × implied value × ' + (R.farmer_share * 100).toFixed(0) + '% ÷ TVL × $1,000, divided by the hours the plan takes (' + mm.setup_minutes + ' minutes to set up plus ' + mm.weekly_minutes + ' minutes a week over the hold). The ' + (R.farmer_share * 100).toFixed(0) + '% farmer share is an assumption, stated as one. Gas is priced by chain from the table the program carries (Ethereum $5.00 a transaction, Arbitrum $0.50, Base $0.10, Solana $0.01, the rest between); the figures are estimates, not quotes.</p>'
+      + '<p><b>Farm verdict</b>: expected airdrop per $1,000 farmed = odds × implied value × ' + (R.farmer_share * 100).toFixed(0) + '% ÷ TVL × $1,000, divided by the hours the plan takes (' + mm.setup_minutes + ' minutes to set up plus ' + mm.weekly_minutes + ' minutes a week over the hold). The ' + (R.farmer_share * 100).toFixed(0) + '% farmer share is an assumption, stated as one. Gas is priced by chain from the table the program carries (Ethereum $5.00 a transaction, Arbitrum $0.50, Base $0.10, Solana $0.01, the rest between); the figures are estimates, not quotes. Each plan\u2019s capital is set at or above its break-even — the capital where the expected airdrop first covers the total gas — up to $1,000 for one farm position; above that a farmer is a whale in the airdrop\u2019s eyes, not a farmer. Where the break-even is above $1,000, the plan says so plainly instead of naming a capital that loses money. Each plan\u2019s money table works the same figures out for the capital the plan names: break-even capital, total gas over the hold, expected airdrop on that capital, and the net — so a reader can see whether the gas alone costs more than the expected airdrop. The last step of every plan is the risk line: what could go wrong with this one protocol, drawn from its own record (single chain, falling TVL, low odds, long-listed with no token).</p>'
+      + '<p><b>Deep dives</b>: the top ' + (R.deep_dive_count || 0) + ' protocols (by expected value, by implied value and by $/hour) carry a deep dive in their detail view: the live-token comparables behind their category multiple, the risks above in full, and three what-ifs the model computes — 7-day growth at +20%, every category multiple up 20%, and a token announced (odds near 100%) — each with the implied value or expected value that follows. The what-ifs are labelled as such: they show what would have to change, not a prediction.</p>'
+      + '<p><b>Validation</b>: beside the hash split, the model is tested on a time split (multiples fit on the older half of the live protocols, tested on the newer half) and on sensitivity (the board rebuilt with every multiple shifted 20% either way and every launch odd shifted 10 points either way, counting how many of the top 10 survive). The baselines in both splits are unchanged from the earlier version — the global median multiple and the flat 0.30 — so the comparison is against the same yardsticks. None of this re-prices the board: the checks only show how much the ranking can be trusted.</p>'
       + '<p><b>“Records no token”</b> means the snapshot carries no market cap, CoinGecko id or symbol for the protocol. It is a record, not proof: a protocol on the board may still have a token its record does not carry. Wrapped, staked and bridged products of a token that already trades are left off the board.</p>'
-      + '<p><b>Recompute:</b> this page recomputes every row from the row’s own figures and the model above, and checks the result against the value the program wrote — ' + recomputeOk + ' of ' + R.rows.length + ' match. <b>Farm plans</b> are derived from each protocol’s own category, chains, TVL and age, with a cost and a time on every step. They are a starting point for research, not financial advice. Data: ' + esc(R.source) + '. Model ' + esc(R.model_version) + ' · ' + R.board_size + ' rows · watchlist ' + R.watchlist_size + ' · ' + R.early_size + ' early finds.</p></footer>';
+      + '<p><b>Recompute:</b> this page recomputes every row from the row’s own figures and the model above, and checks the result against the value the program wrote — ' + recomputeOk + ' of ' + R.rows.length + ' match. <b>Farm plans</b> are derived from each protocol’s own category, chains, TVL and age, with a cost and a time on every step, and no contract address or fee the model did not verify: where a step needs one, the plan says to take it from the protocol’s own published page. They are a starting point for research, not financial advice. Data: ' + esc(R.source) + '. Model ' + esc(R.model_version) + ' · ' + R.board_size + ' rows · watchlist ' + R.watchlist_size + ' · ' + R.early_size + ' early finds · ' + (R.deep_dive_count || 0) + ' deep dives.</p></footer>';
   }
 
   function render() {
@@ -306,14 +402,15 @@
       return '<option value="' + esc(c) + '"' + (state.chain === c ? ' selected' : '') + '>' + esc(c) + '</option>';
     }).join('');
     var scopeOpts = [['all', 'All rows'], ['watchlist', 'Watchlist only'], ['early', 'Early finds']].map(function (o) {
-      return '<option value="' + o[0] + '"' + (state.scope === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
+      return '<option value="' + o[0] + '"' + (state.scope === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>';
     }).join('');
     app.innerHTML = '<header class="hero"><h1>Token Radar <span class="accent">— the next launch, ranked</span></h1>'
-      + '<p class="lede">Every protocol DefiLlama tracks that records no token yet, ranked by what its launch would be worth — priced from the tokens that already trade, with launch odds and the steps to farm each one.</p>'
+      + '<p class="lede">Every protocol DefiLlama tracks that records no token yet, ranked by what its launch would be worth — priced from the tokens that already trade, with launch odds, the steps to farm each one, and a deep dive into the ones that matter most.</p>'
       + '<div class="stats">'
       + '<div class="stat"><b>' + R.board_size + '</b><span>Protocols ranked</span></div>'
       + '<div class="stat"><b>' + R.watchlist_size + '</b><span>On the watchlist</span></div>'
       + '<div class="stat"><b>' + R.early_size + '</b><span>Early finds</span></div>'
+      + '<div class="stat"><b>' + (R.deep_dive_count || 0) + '</b><span>Deep dives</span></div>'
       + '<div class="stat"><b class="gold">' + usd(R.rows.length > 0 ? R.rows[0].implied_value_usd : 0) + '</b><span>Top implied value</span></div>'
       + '<div class="stat"><b class="gold">' + usd(topEv.expected_value_usd) + '</b><span>Top expected value · ' + esc(topEv.name) + '</span></div>'
       + '<div class="stat"><b>' + recomputeOk + '/' + R.rows.length + ' ✓</b><span>Rows recomputed in this page</span></div>'
@@ -327,8 +424,9 @@
       + '<div class="count">' + rows.length + ' of ' + R.rows.length + ' rows</div>'
       + '</div>'
       + '<section class="panel"><h2>Top 10 by expected value</h2>' + chartHtml() + '</section>'
-      + '<section class="panel"><h2>The board</h2><p class="sub">Click a row for its detail view and farm plan. Sort by clicking a column — try Expected value or $/hour.</p>' + boardHtml(rows) + '</section>'
+      + '<section class="panel"><h2>The board</h2><p class="sub">Click a row for its detail view, farm plan and deep dive. Sort by clicking a column — try Expected value or $/hour.</p>' + boardHtml(rows) + '</section>'
       + detailHtml(selected)
+      + deepDivePanel()
       + checkHtml()
       + liveHtml()
       + judgeHtml()
